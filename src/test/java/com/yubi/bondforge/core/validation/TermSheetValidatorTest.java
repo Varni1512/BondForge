@@ -1,6 +1,7 @@
 package com.yubi.bondforge.core.validation;
 
 import com.yubi.bondforge.core.domain.Bond;
+import com.yubi.bondforge.core.domain.CompoundingConvention;
 import com.yubi.bondforge.core.domain.CouponFrequency;
 import com.yubi.bondforge.core.domain.DayCountConvention;
 import com.yubi.bondforge.core.domain.MarketDataSnapshot;
@@ -97,6 +98,11 @@ class TermSheetValidatorTest {
         // Null compoundingFrequency: no default assumed, so validation does not reject based on assumed frequency
         MarketDataSnapshot noExplicitFreq = new MarketDataSnapshot(settlement, new BigDecimal("-2.0"), null);
         assertDoesNotThrow(() -> TermSheetValidator.validateForPricing(bond, noExplicitFreq));
+
+        // CONTINUOUS compounding accepts any finite real yield regardless of optional compoundingFrequency
+        MarketDataSnapshot continuousExtreme = new MarketDataSnapshot(
+                settlement, new BigDecimal("-2.5"), 2, CompoundingConvention.CONTINUOUS);
+        assertDoesNotThrow(() -> TermSheetValidator.validateForPricing(bond, continuousExtreme));
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.yubi.bondforge.core.validation;
 
 import com.yubi.bondforge.core.domain.Bond;
+import com.yubi.bondforge.core.domain.CompoundingConvention;
 import com.yubi.bondforge.core.domain.CouponFrequency;
 import com.yubi.bondforge.core.domain.MarketDataSnapshot;
 
@@ -65,6 +66,20 @@ public final class TermSheetValidator {
         if (!settlement.isBefore(bond.maturityDate())) {
             throw new BondValidationException(
                     "settlementDate (" + settlement + ") must be strictly before maturityDate (" + bond.maturityDate() + ")");
+        }
+
+        CompoundingConvention convention = marketData.compoundingConvention();
+        if (convention == CompoundingConvention.CONTINUOUS) {
+            return;
+        }
+        if (convention == CompoundingConvention.ANNUAL) {
+            BigDecimal annualFactor = BigDecimal.ONE.add(marketData.marketYield(), MathContext.DECIMAL128);
+            if (annualFactor.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BondValidationException(
+                        "marketYield (" + marketData.marketYield()
+                                + ") with ANNUAL compounding yields non-positive discount factor: " + annualFactor);
+            }
+            return;
         }
 
         Integer compFreq = marketData.compoundingFrequency();
