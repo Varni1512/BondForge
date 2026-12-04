@@ -15,8 +15,21 @@ public record YieldCalculationRequest(
         PriceType priceType,
         Integer compoundingFrequency,
         CompoundingConvention compoundingConvention,
-        @Valid ScheduleOptionsRequest scheduleOptions
+        @Valid ScheduleOptionsRequest scheduleOptions,
+        Boolean persist
 ) {
+    public YieldCalculationRequest(
+            BondTermSheetRequest bond,
+            LocalDate settlementDate,
+            BigDecimal targetPrice,
+            PriceType priceType,
+            Integer compoundingFrequency,
+            CompoundingConvention compoundingConvention,
+            ScheduleOptionsRequest scheduleOptions
+    ) {
+        this(bond, settlementDate, targetPrice, priceType, compoundingFrequency, compoundingConvention, scheduleOptions, false);
+    }
+
     public enum PriceType {
         CLEAN,
         DIRTY

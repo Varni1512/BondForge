@@ -13,6 +13,17 @@ public record RiskAnalyticsRequest(
         @NotNull BigDecimal marketYield,
         Integer compoundingFrequency,
         CompoundingConvention compoundingConvention,
-        @Valid ScheduleOptionsRequest scheduleOptions
+        @Valid ScheduleOptionsRequest scheduleOptions,
+        Boolean persist
 ) {
+    public RiskAnalyticsRequest(
+            BondTermSheetRequest bond,
+            LocalDate settlementDate,
+            BigDecimal marketYield,
+            Integer compoundingFrequency,
+            CompoundingConvention compoundingConvention,
+            ScheduleOptionsRequest scheduleOptions
+    ) {
+        this(bond, settlementDate, marketYield, compoundingFrequency, compoundingConvention, scheduleOptions, false);
+    }
 }

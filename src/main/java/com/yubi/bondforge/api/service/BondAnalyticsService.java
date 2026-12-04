@@ -24,9 +24,17 @@ import java.math.BigDecimal;
 
 /**
  * Stateless application service orchestrating REST API requests through the pure Java core engine.
+ * All financial calculations execute outside database transactions; persistence occurs only when
+ * {@code persist == true}.
  */
 @Service
 public class BondAnalyticsService {
+
+    private final BondPersistenceService persistenceService;
+
+    public BondAnalyticsService(BondPersistenceService persistenceService) {
+        this.persistenceService = persistenceService;
+    }
 
     public BondPriceResponse priceBond(PriceBondRequest request) {
         Bond bond = BondApiMapper.toDomain(request.bond());
@@ -35,6 +43,9 @@ public class BondAnalyticsService {
         HolidayCalendar calendar = BondApiMapper.toHolidayCalendar(request.scheduleOptions());
 
         BondPricingResult result = BondPricer.price(bond, market, direction, calendar);
+        if (Boolean.TRUE.equals(request.persist())) {
+            persistenceService.savePricingRecord(result, direction);
+        }
         return BondApiMapper.toPriceResponse(result);
     }
 
@@ -56,6 +67,12 @@ public class BondAnalyticsService {
                         bond, request.settlementDate(), request.targetPrice(),
                         request.compoundingFrequency(), convention, direction, calendar);
 
+        if (Boolean.TRUE.equals(request.persist())) {
+            persistenceService.saveYieldRecord(
+                    bond.isin(), request.settlementDate(), request.targetPrice(),
+                    priceType.name(), convention, request.compoundingFrequency(), solvedYield);
+        }
+
         return new YieldCalculationResponse(
                 bond.isin(),
                 request.settlementDate(),
@@ -75,6 +92,9 @@ public class BondAnalyticsService {
 
         BondPricingResult pricing = BondPricer.price(bond, market, direction, calendar);
         BondRiskMetrics metrics = RiskAnalyticsCalculator.calculate(bond, market, direction, calendar);
+        if (Boolean.TRUE.equals(request.persist())) {
+            persistenceService.saveRiskRecord(pricing, metrics);
+        }
         return BondApiMapper.toRiskResponse(pricing, metrics);
     }
 }
