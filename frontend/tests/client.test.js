@@ -1,9 +1,34 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiGet, apiPost } from '../src/api/client';
+import { ApiError, apiGet, apiPost, resolveApiBase } from '../src/api/client';
 
 describe('API client', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('resolves /api by default and normalizes VITE_API_BASE_URL when set', () => {
+    expect(resolveApiBase(undefined)).toBe('/api');
+    expect(resolveApiBase('')).toBe('/api');
+    expect(resolveApiBase('https://bondforge.example.com')).toBe('https://bondforge.example.com/api');
+    expect(resolveApiBase('https://bondforge.example.com///')).toBe('https://bondforge.example.com/api');
+    expect(resolveApiBase('https://bondforge.example.com/api/')).toBe('https://bondforge.example.com/api');
+  });
+
+  it('uses VITE_API_BASE_URL for requests when defined', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://bondforge.example.com/');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ content: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    await apiGet('/v1/bonds', { page: 0 });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://bondforge.example.com/api/v1/bonds?page=0',
+      expect.objectContaining({ method: 'GET' })
+    );
   });
 
   it('performs GET with query parameters and returns parsed JSON', async () => {

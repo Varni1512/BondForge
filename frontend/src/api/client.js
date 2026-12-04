@@ -1,4 +1,10 @@
-const API_BASE = '/api';
+export function resolveApiBase(rawBase = import.meta.env?.VITE_API_BASE_URL) {
+  const trimmed = typeof rawBase === 'string' ? rawBase.trim().replace(/\/+$/, '') : '';
+  if (!trimmed) {
+    return '/api';
+  }
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
 
 export class ApiError extends Error {
   constructor(status, title, detail) {
@@ -10,11 +16,12 @@ export class ApiError extends Error {
   }
 }
 
-function buildUrl(path, query) {
+function buildUrl(path, query, apiBase = resolveApiBase()) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const fullPath = normalizedPath.startsWith(`${API_BASE}/`)
-    ? normalizedPath
-    : `${API_BASE}${normalizedPath}`;
+  const relativePath = normalizedPath.startsWith('/api/')
+    ? normalizedPath.slice(4)
+    : normalizedPath;
+  const fullPath = `${apiBase}${relativePath}`;
 
   if (!query) {
     return fullPath;
