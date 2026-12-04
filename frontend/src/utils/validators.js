@@ -182,3 +182,23 @@ export function buildScheduleOptionsPayload(market) {
     holidays,
   };
 }
+
+export function bondSummaryToFormValues(summary) {
+  if (!summary) {
+    return null;
+  }
+  return {
+    isin: summary.isin || '',
+    faceValue: summary.faceValue !== undefined && summary.faceValue !== null ? String(summary.faceValue) : '',
+    couponRate: summary.couponRate !== undefined && summary.couponRate !== null ? String(summary.couponRate) : '',
+    issueDate: summary.issueDate || '',
+    maturityDate: summary.maturityDate || '',
+    firstCouponDate: summary.firstCouponDate || '',
+    penultimateCouponDate: summary.penultimateCouponDate || '',
+    couponFrequency: summary.couponFrequency || 'SEMI_ANNUAL',
+    dayCountConvention: summary.dayCountConvention || 'ACT_ACT_ICMA',
+    businessDayConvention: summary.businessDayConvention || 'UNADJUSTED',
+    endOfMonth: Boolean(summary.endOfMonth),
+    currency: summary.currency || 'USD',
+  };
+}

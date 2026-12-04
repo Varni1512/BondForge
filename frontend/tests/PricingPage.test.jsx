@@ -1,7 +1,16 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PricingPage } from '../src/pages/PricingPage';
+
+function renderPricingPage() {
+  return render(
+    <MemoryRouter>
+      <PricingPage />
+    </MemoryRouter>
+  );
+}
 
 async function fillRequiredBondAndMarket(user) {
   await user.type(screen.getByLabelText(/^ISIN/), 'US912828ZT04');
@@ -22,7 +31,7 @@ describe('PricingPage', () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
-    render(<PricingPage />);
+    renderPricingPage();
     expect(screen.getByText('No pricing result yet')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Calculate Price' }));
@@ -41,7 +50,7 @@ describe('PricingPage', () => {
     });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockReturnValue(fetchPromise);
 
-    render(<PricingPage />);
+    renderPricingPage();
     await fillRequiredBondAndMarket(user);
     await user.click(screen.getByRole('button', { name: 'Calculate Price' }));
 
@@ -134,7 +143,7 @@ describe('PricingPage', () => {
       )
     );
 
-    render(<PricingPage />);
+    renderPricingPage();
     await fillRequiredBondAndMarket(user);
     await user.click(screen.getByRole('button', { name: 'Calculate Price' }));
 
@@ -147,7 +156,7 @@ describe('PricingPage', () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
 
-    render(<PricingPage />);
+    renderPricingPage();
     await fillRequiredBondAndMarket(user);
     await user.click(screen.getByRole('button', { name: 'Calculate Price' }));
 

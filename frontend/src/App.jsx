@@ -4,6 +4,7 @@ import { PricingPage } from './pages/PricingPage';
 import { YieldPage } from './pages/YieldPage';
 import { RiskPage } from './pages/RiskPage';
 import { BondsPage } from './pages/BondsPage';
+import { BondDetailPage } from './pages/BondDetailPage';
 import { HistoryPage } from './pages/HistoryPage';
 
 export function App() {
@@ -15,6 +16,7 @@ export function App() {
         <Route path="/yield" element={<YieldPage />} />
         <Route path="/risk" element={<RiskPage />} />
         <Route path="/bonds" element={<BondsPage />} />
+        <Route path="/bonds/:isin" element={<BondDetailPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="*" element={<Navigate to="/pricing" replace />} />
       </Routes>

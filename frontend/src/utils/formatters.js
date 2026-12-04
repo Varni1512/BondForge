@@ -74,3 +74,14 @@ export function rawDecimalTitle(value) {
   }
   return `Exact value: ${String(value)}`;
 }
+
+export function formatTimestamp(isoString) {
+  if (!isoString) {
+    return '—';
+  }
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) {
+    return String(isoString);
+  }
+  return dt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+}

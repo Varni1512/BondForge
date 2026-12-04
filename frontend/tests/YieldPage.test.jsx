@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { YieldPage } from '../src/pages/YieldPage';
 
@@ -25,7 +26,11 @@ describe('YieldPage', () => {
       )
     );
 
-    render(<YieldPage />);
+    render(
+      <MemoryRouter>
+        <YieldPage />
+      </MemoryRouter>
+    );
     await user.type(screen.getByLabelText(/^ISIN/), 'US912828ZT04');
     await user.type(screen.getByLabelText(/^Face Value/), '1000');
     await user.type(screen.getByLabelText(/^Coupon Rate/), '0.06');

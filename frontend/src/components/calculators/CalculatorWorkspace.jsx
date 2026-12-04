@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { PageHeader } from '../layout/PageHeader';
 import { AlertBanner } from '../common/AlertBanner';
 import { EmptyState } from '../common/EmptyState';
@@ -6,6 +7,7 @@ import { LoadingState } from '../common/LoadingState';
 import { BondTermSheetFields } from '../bond/BondTermSheetFields';
 import { MarketInputFields } from '../bond/MarketInputFields';
 import {
+  bondSummaryToFormValues,
   buildBondPayload,
   buildScheduleOptionsPayload,
   validateBondTermSheet,
@@ -49,12 +51,23 @@ export function CalculatorWorkspace({
   onCalculate,
   renderResult,
 }) {
-  const [bond, setBond] = useState(INITIAL_BOND);
+  const location = useLocation();
+  const prefillBond = location.state?.prefillBond || null;
+
+  const [bond, setBond] = useState(() => bondSummaryToFormValues(prefillBond) || INITIAL_BOND);
   const [market, setMarket] = useState(INITIAL_MARKET);
   const [fieldErrors, setFieldErrors] = useState({});
   const [apiError, setApiError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    if (prefillBond) {
+      setBond(bondSummaryToFormValues(prefillBond));
+      setFieldErrors({});
+      setApiError(null);
+    }
+  }, [prefillBond]);
 
   const handleBondChange = (field, value) => {
     setBond((prev) => ({ ...prev, [field]: value }));
@@ -135,6 +148,13 @@ export function CalculatorWorkspace({
   return (
     <div>
       <PageHeader title={title} description={description} />
+
+      {prefillBond && (
+        <div className="mb-4 bg-bf-surface border border-bf-border rounded px-4 py-2.5 text-xs text-bf-muted">
+          Prefilled bond term sheet from registered bond{' '}
+          <strong className="text-bf-text">{prefillBond.isin}</strong>.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form onSubmit={handleSubmit} noValidate className="lg:col-span-5 space-y-4">
