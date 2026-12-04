@@ -1,10 +1,10 @@
 # BondForge
 
 - **Submission Header:** Problem 1 — High-Precision Bond Pricing Engine
-- **Candidate Name:** Varnikumar Patel
-- **Institution & Roll Identifier:** VIT Bhopal University | 23BAI10974
+- **Candidate Name:** Patel Varnikumar Rajendrakumar
+- **Institution & Roll Identifier:** Vellore Institute of Technology | 23BAI10974
 - **GitHub Repository Link:** https://github.com/Varni1512/BondForge
-- **Target Commit Hash:** 9dcdbbb
+- **Target Commit Hash:** 11e8266efb703896666cd7f807d25bff06942b15
 
 ## 1. Problem Definition
 
