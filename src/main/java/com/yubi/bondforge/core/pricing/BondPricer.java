@@ -58,44 +58,244 @@ public final class BondPricer {
     ) {
         TermSheetValidator.validateForPricing(bond, marketData);
 
-        List<CashFlow> fullSchedule = CashFlowScheduleGenerator.generate(bond, direction, calendar);
-        LocalDate settlement = marketData.settlementDate();
+        CompoundingConvention convention = marketData.compoundingConvention();
+        Integer effectiveFreq = resolveEffectiveFrequency(bond, marketData, convention);
+        PreparedPricing prepared = prepare(bond, marketData.settlementDate(), direction, calendar);
+        return prepared.price(marketData.marketYield(), convention, effectiveFreq);
+    }
 
-        List<CashFlow> futureFlows = fullSchedule.stream()
-                .filter(cf -> cf.accrualEndDate().isAfter(settlement))
-                .toList();
+    static PreparedPricing prepare(
+            Bond bond,
+            LocalDate settlement,
+            ScheduleDirection direction,
+            HolidayCalendar calendar
+    ) {
+        List<CashFlow> fullSchedule = CashFlowScheduleGenerator.generate(bond, direction, calendar);
+        List<CashFlow> futureFlows = new ArrayList<>(fullSchedule.size());
+        for (CashFlow cf : fullSchedule) {
+            if (cf.accrualEndDate().isAfter(settlement)) {
+                futureFlows.add(cf);
+            }
+        }
 
         DayCountCalculator dayCount = DayCountCalculators.forConvention(bond.dayCountConvention());
         BigDecimal accruedInterest = computeAccruedInterest(bond, fullSchedule, settlement, dayCount);
 
-        CompoundingConvention convention = marketData.compoundingConvention();
-        Integer effectiveFreq = resolveEffectiveFrequency(bond, marketData, convention);
-        validateYieldFactor(marketData.marketYield(), convention, effectiveFreq);
+        int n = futureFlows.size();
+        BigDecimal[] cumulativeTaus = new BigDecimal[n];
+        BigDecimal[] stepTaus = new BigDecimal[n];
+        BigDecimal[] totalAmounts = new BigDecimal[n];
 
-        List<CashFlowPresentValue> pvList = discountFutureFlows(
-                bond, futureFlows, settlement, marketData.marketYield(), convention, effectiveFreq, dayCount);
+        if (n > 0) {
+            if (bond.couponFrequency() == CouponFrequency.ZERO_COUPON
+                    && bond.dayCountConvention() == DayCountConvention.ACT_ACT_ICMA) {
+                throw new BondValidationException(
+                        "ACT_ACT_ICMA cannot be used to discount a ZERO_COUPON bond without a coupon period");
+            }
 
-        BigDecimal dirtyPrice = BigDecimal.ZERO;
-        for (CashFlowPresentValue pv : pvList) {
-            dirtyPrice = dirtyPrice.add(pv.presentValue(), MC);
+            CashFlow first = futureFlows.get(0);
+            DayCountContext firstCtx = bond.couponFrequency().isZeroCoupon()
+                    ? DayCountContext.empty()
+                    : DayCountContext.of(bond.couponFrequency(), first.referencePeriods());
+
+            BigDecimal cumulativeTau = dayCount.yearFraction(settlement, first.accrualEndDate(), firstCtx);
+            cumulativeTaus[0] = cumulativeTau;
+            totalAmounts[0] = first.totalAmount();
+
+            for (int i = 1; i < n; i++) {
+                CashFlow cf = futureFlows.get(i);
+                BigDecimal stepTau = cf.yearFraction();
+                cumulativeTau = cumulativeTau.add(stepTau, MC);
+                cumulativeTaus[i] = cumulativeTau;
+                stepTaus[i] = stepTau;
+                totalAmounts[i] = cf.totalAmount();
+            }
         }
-        BigDecimal cleanPrice = dirtyPrice.subtract(accruedInterest, MC);
 
-        return new BondPricingResult(
-                bond.isin(),
-                bond.currency(),
+        return new PreparedPricing(
+                bond,
                 settlement,
-                marketData.marketYield(),
-                convention,
-                effectiveFreq,
-                dirtyPrice,
                 accruedInterest,
-                cleanPrice,
-                normalizePer100(dirtyPrice, bond.faceValue()),
-                normalizePer100(accruedInterest, bond.faceValue()),
-                normalizePer100(cleanPrice, bond.faceValue()),
-                pvList
+                List.copyOf(futureFlows),
+                cumulativeTaus,
+                stepTaus,
+                totalAmounts
         );
+    }
+
+    static final class PreparedPricing {
+        private final Bond bond;
+        private final LocalDate settlement;
+        private final BigDecimal accruedInterest;
+        private final List<CashFlow> futureFlows;
+        private final BigDecimal[] cumulativeTaus;
+        private final BigDecimal[] stepTaus;
+        private final BigDecimal[] totalAmounts;
+
+        private PreparedPricing(
+                Bond bond,
+                LocalDate settlement,
+                BigDecimal accruedInterest,
+                List<CashFlow> futureFlows,
+                BigDecimal[] cumulativeTaus,
+                BigDecimal[] stepTaus,
+                BigDecimal[] totalAmounts
+        ) {
+            this.bond = bond;
+            this.settlement = settlement;
+            this.accruedInterest = accruedInterest;
+            this.futureFlows = futureFlows;
+            this.cumulativeTaus = cumulativeTaus;
+            this.stepTaus = stepTaus;
+            this.totalAmounts = totalAmounts;
+        }
+
+        BigDecimal accruedInterest() {
+            return accruedInterest;
+        }
+
+        BigDecimal maxTau() {
+            return cumulativeTaus.length == 0 ? BigDecimal.ONE : cumulativeTaus[cumulativeTaus.length - 1];
+        }
+
+        BondPricingResult price(BigDecimal marketYield, CompoundingConvention convention, Integer effectiveFreq) {
+            Evaluation eval = evaluate(marketYield, convention, effectiveFreq, true, false);
+            BigDecimal cleanPrice = eval.dirtyPrice().subtract(accruedInterest, MC);
+            return new BondPricingResult(
+                    bond.isin(),
+                    bond.currency(),
+                    settlement,
+                    marketYield,
+                    convention,
+                    effectiveFreq,
+                    eval.dirtyPrice(),
+                    accruedInterest,
+                    cleanPrice,
+                    normalizePer100(eval.dirtyPrice(), bond.faceValue()),
+                    normalizePer100(accruedInterest, bond.faceValue()),
+                    normalizePer100(cleanPrice, bond.faceValue()),
+                    eval.pvList()
+            );
+        }
+
+        BigDecimal dirtyPrice(BigDecimal marketYield, CompoundingConvention convention, Integer effectiveFreq) {
+            return evaluate(marketYield, convention, effectiveFreq, false, false).dirtyPrice();
+        }
+
+        PriceAndWeightedSum dirtyPriceAndWeightedSum(
+                BigDecimal marketYield,
+                CompoundingConvention convention,
+                Integer effectiveFreq
+        ) {
+            Evaluation eval = evaluate(marketYield, convention, effectiveFreq, false, true);
+            return new PriceAndWeightedSum(eval.dirtyPrice(), eval.weightedSum());
+        }
+
+        private Evaluation evaluate(
+                BigDecimal marketYield,
+                CompoundingConvention convention,
+                Integer effectiveFreq,
+                boolean buildPvList,
+                boolean computeWeightedSum
+        ) {
+            validateYieldFactor(marketYield, convention, effectiveFreq);
+
+            int n = totalAmounts.length;
+            if (n == 0) {
+                return new Evaluation(BigDecimal.ZERO, BigDecimal.ZERO, List.of());
+            }
+
+            List<CashFlowPresentValue> pvList = buildPvList ? new ArrayList<>(n) : null;
+            BigDecimal exponentFactor = computeExponentFactor(marketYield, convention, effectiveFreq);
+            boolean isZeroRate = exponentFactor == null;
+            BigDecimal dfGuard = BigDecimal.ONE;
+            BigDecimal prevStepTau = null;
+            BigDecimal stepFactorGuard = null;
+
+            BigDecimal dirtyPrice = BigDecimal.ZERO;
+            BigDecimal weightedSum = BigDecimal.ZERO;
+
+            for (int i = 0; i < n; i++) {
+                BigDecimal df;
+                if (isZeroRate) {
+                    df = BigDecimal.ONE;
+                } else {
+                    if (i == 0) {
+                        dfGuard = BigDecimalMath.expGuard(
+                                exponentFactor.multiply(cumulativeTaus[0], BigDecimalMath.GUARD_MC));
+                    } else if (i == 1) {
+                        prevStepTau = stepTaus[1];
+                        dfGuard = BigDecimalMath.expGuard(
+                                exponentFactor.multiply(cumulativeTaus[1], BigDecimalMath.GUARD_MC));
+                    } else {
+                        BigDecimal stepTau = stepTaus[i];
+                        if (prevStepTau != null && stepTau.compareTo(prevStepTau) == 0) {
+                            if (stepFactorGuard == null) {
+                                stepFactorGuard = BigDecimalMath.expGuard(
+                                        exponentFactor.multiply(stepTau, BigDecimalMath.GUARD_MC));
+                            }
+                            dfGuard = dfGuard.multiply(stepFactorGuard, BigDecimalMath.GUARD_MC);
+                        } else {
+                            prevStepTau = stepTau;
+                            stepFactorGuard = null;
+                            dfGuard = BigDecimalMath.expGuard(
+                                    exponentFactor.multiply(cumulativeTaus[i], BigDecimalMath.GUARD_MC));
+                        }
+                    }
+                    df = dfGuard.round(MC);
+                }
+                BigDecimal pv = totalAmounts[i].multiply(df, MC);
+                dirtyPrice = dirtyPrice.add(pv, MC);
+                if (computeWeightedSum) {
+                    weightedSum = weightedSum.add(cumulativeTaus[i].multiply(pv, MC), MC);
+                }
+                if (buildPvList) {
+                    pvList.add(new CashFlowPresentValue(futureFlows.get(i), cumulativeTaus[i], df, pv));
+                }
+            }
+
+            return new Evaluation(dirtyPrice, weightedSum, buildPvList ? List.copyOf(pvList) : List.of());
+        }
+
+        private record Evaluation(
+                BigDecimal dirtyPrice,
+                BigDecimal weightedSum,
+                List<CashFlowPresentValue> pvList
+        ) {
+        }
+
+        private static BigDecimal computeExponentFactor(
+                BigDecimal marketYield,
+                CompoundingConvention convention,
+                Integer effectiveFreq
+        ) {
+            return switch (convention) {
+                case PERIODIC -> {
+                    BigDecimal freqBd = BigDecimal.valueOf(effectiveFreq);
+                    BigDecimal base = BigDecimal.ONE.add(marketYield.divide(freqBd, MC), MC);
+                    if (base.compareTo(BigDecimal.ONE) == 0) {
+                        yield null;
+                    }
+                    yield freqBd.multiply(BigDecimalMath.lnGuard(base), BigDecimalMath.GUARD_MC).negate();
+                }
+                case ANNUAL -> {
+                    BigDecimal base = BigDecimal.ONE.add(marketYield, MC);
+                    if (base.compareTo(BigDecimal.ONE) == 0) {
+                        yield null;
+                    }
+                    yield BigDecimalMath.lnGuard(base).negate();
+                }
+                case CONTINUOUS -> {
+                    if (marketYield.compareTo(BigDecimal.ZERO) == 0) {
+                        yield null;
+                    }
+                    yield marketYield.negate();
+                }
+            };
+        }
+    }
+
+    record PriceAndWeightedSum(BigDecimal dirtyPrice, BigDecimal weightedSum) {
     }
 
     private static BigDecimal computeAccruedInterest(
@@ -122,70 +322,7 @@ public final class BondPricer {
                 .multiply(accruedYf, MC);
     }
 
-    private static List<CashFlowPresentValue> discountFutureFlows(
-            Bond bond,
-            List<CashFlow> futureFlows,
-            LocalDate settlement,
-            BigDecimal marketYield,
-            CompoundingConvention convention,
-            Integer effectiveFreq,
-            DayCountCalculator dayCount
-    ) {
-        if (futureFlows.isEmpty()) {
-            return List.of();
-        }
-
-        List<CashFlowPresentValue> result = new ArrayList<>(futureFlows.size());
-        CashFlow first = futureFlows.get(0);
-
-        if (bond.couponFrequency() == CouponFrequency.ZERO_COUPON
-                && bond.dayCountConvention() == DayCountConvention.ACT_ACT_ICMA) {
-            throw new BondValidationException(
-                    "ACT_ACT_ICMA cannot be used to discount a ZERO_COUPON bond without a coupon period");
-        }
-
-        DayCountContext firstCtx = bond.couponFrequency().isZeroCoupon()
-                ? DayCountContext.empty()
-                : DayCountContext.of(bond.couponFrequency(), first.referencePeriods());
-
-        BigDecimal cumulativeTau = dayCount.yearFraction(settlement, first.accrualEndDate(), firstCtx);
-
-        for (int i = 0; i < futureFlows.size(); i++) {
-            CashFlow cf = futureFlows.get(i);
-            if (i > 0) {
-                cumulativeTau = cumulativeTau.add(cf.yearFraction(), MC);
-            }
-
-            BigDecimal df = computeDiscountFactor(marketYield, cumulativeTau, convention, effectiveFreq);
-            BigDecimal pv = cf.totalAmount().multiply(df, MC);
-            result.add(new CashFlowPresentValue(cf, cumulativeTau, df, pv));
-        }
-
-        return List.copyOf(result);
-    }
-
-    private static BigDecimal computeDiscountFactor(
-            BigDecimal yield,
-            BigDecimal tau,
-            CompoundingConvention convention,
-            Integer freq
-    ) {
-        return switch (convention) {
-            case PERIODIC -> {
-                BigDecimal freqBd = BigDecimal.valueOf(freq);
-                BigDecimal base = BigDecimal.ONE.add(yield.divide(freqBd, MC), MC);
-                BigDecimal exponent = freqBd.multiply(tau, MC).negate(MC);
-                yield BigDecimalMath.pow(base, exponent);
-            }
-            case ANNUAL -> {
-                BigDecimal base = BigDecimal.ONE.add(yield, MC);
-                yield BigDecimalMath.pow(base, tau.negate(MC));
-            }
-            case CONTINUOUS -> BigDecimalMath.exp(yield.multiply(tau, MC).negate(MC));
-        };
-    }
-
-    private static Integer resolveEffectiveFrequency(
+    static Integer resolveEffectiveFrequency(
             Bond bond,
             MarketDataSnapshot marketData,
             CompoundingConvention convention

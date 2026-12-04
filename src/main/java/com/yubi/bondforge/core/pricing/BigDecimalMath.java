@@ -14,7 +14,7 @@ import java.math.RoundingMode;
 public final class BigDecimalMath {
 
     public static final MathContext MC = MathContext.DECIMAL128;
-    private static final MathContext GUARD_MC = new MathContext(55, RoundingMode.HALF_EVEN);
+    static final MathContext GUARD_MC = new MathContext(55, RoundingMode.HALF_EVEN);
     private static final BigDecimal TWO = BigDecimal.valueOf(2);
     private static final BigDecimal HALF = new BigDecimal("0.5");
     private static final BigDecimal LOWER_LN_BOUND = new BigDecimal("0.66");
@@ -78,6 +78,26 @@ public final class BigDecimalMath {
             throw new BondValidationException("exp argument must not be null");
         }
         return expInternal(x).round(MC);
+    }
+
+    /**
+     * Computes {@code ln(x)} at internal 55-digit guard precision without final rounding.
+     */
+    static BigDecimal lnGuard(BigDecimal x) {
+        if (x == null || x.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BondValidationException("ln argument must be strictly positive, got: " + x);
+        }
+        return lnInternal(x);
+    }
+
+    /**
+     * Computes {@code exp(x)} at internal 55-digit guard precision without final rounding.
+     */
+    static BigDecimal expGuard(BigDecimal x) {
+        if (x == null) {
+            throw new BondValidationException("exp argument must not be null");
+        }
+        return expInternal(x);
     }
 
     private static BigDecimal lnInternal(BigDecimal x) {

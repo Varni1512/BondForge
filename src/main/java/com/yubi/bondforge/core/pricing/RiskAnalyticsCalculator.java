@@ -9,6 +9,7 @@ import com.yubi.bondforge.core.domain.MarketDataSnapshot;
 import com.yubi.bondforge.core.schedule.HolidayCalendar;
 import com.yubi.bondforge.core.schedule.ScheduleDirection;
 import com.yubi.bondforge.core.validation.BondValidationException;
+import com.yubi.bondforge.core.validation.TermSheetValidator;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -37,11 +38,17 @@ public final class RiskAnalyticsCalculator {
             ScheduleDirection direction,
             HolidayCalendar calendar
     ) {
-        BondPricingResult pricing = BondPricer.price(bond, marketData, direction, calendar);
+        TermSheetValidator.validateForPricing(bond, marketData);
+        CompoundingConvention convention = marketData.compoundingConvention();
+        Integer effectiveFreq = BondPricer.resolveEffectiveFrequency(bond, marketData, convention);
+        BondPricer.PreparedPricing prepared = BondPricer.prepare(
+                bond, marketData.settlementDate(), direction, calendar);
+
+        BondPricingResult pricing = prepared.price(marketData.marketYield(), convention, effectiveFreq);
         BigDecimal macaulay = macaulayDuration(pricing);
         BigDecimal modified = modifiedDuration(pricing, macaulay);
         BigDecimal conv = convexity(pricing);
-        BigDecimal dv01 = computeDv01(bond, marketData, pricing, direction, calendar);
+        BigDecimal dv01 = computeDv01(prepared, marketData.marketYield(), pricing);
         BigDecimal dv01Per100 = dv01.multiply(ONE_HUNDRED, MC).divide(bond.faceValue(), MC);
         return new BondRiskMetrics(macaulay, modified, conv, dv01, dv01Per100);
     }
@@ -114,30 +121,19 @@ public final class RiskAnalyticsCalculator {
     }
 
     private static BigDecimal computeDv01(
-            Bond bond,
-            MarketDataSnapshot marketData,
-            BondPricingResult basePricing,
-            ScheduleDirection direction,
-            HolidayCalendar calendar
+            BondPricer.PreparedPricing prepared,
+            BigDecimal baseYield,
+            BondPricingResult basePricing
     ) {
-        BigDecimal baseYield = marketData.marketYield();
         BigDecimal yieldDown = baseYield.subtract(ONE_BPS, MC);
         BigDecimal yieldUp = baseYield.add(ONE_BPS, MC);
+        CompoundingConvention convention = basePricing.compoundingConvention();
+        Integer effectiveFreq = basePricing.effectiveCompoundingFrequency();
 
-        MarketDataSnapshot upSnapshot = new MarketDataSnapshot(
-                marketData.settlementDate(),
-                yieldUp,
-                marketData.compoundingFrequency(),
-                marketData.compoundingConvention());
-        BigDecimal pUp = BondPricer.price(bond, upSnapshot, direction, calendar).dirtyPrice();
+        BigDecimal pUp = prepared.dirtyPrice(yieldUp, convention, effectiveFreq);
 
-        if (isYieldInDomain(yieldDown, basePricing.compoundingConvention(), basePricing.effectiveCompoundingFrequency())) {
-            MarketDataSnapshot downSnapshot = new MarketDataSnapshot(
-                    marketData.settlementDate(),
-                    yieldDown,
-                    marketData.compoundingFrequency(),
-                    marketData.compoundingConvention());
-            BigDecimal pDown = BondPricer.price(bond, downSnapshot, direction, calendar).dirtyPrice();
+        if (isYieldInDomain(yieldDown, convention, effectiveFreq)) {
+            BigDecimal pDown = prepared.dirtyPrice(yieldDown, convention, effectiveFreq);
             return pDown.subtract(pUp, MC).divide(TWO, MC);
         }
 

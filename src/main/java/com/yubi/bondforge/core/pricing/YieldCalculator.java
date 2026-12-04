@@ -1,13 +1,12 @@
 package com.yubi.bondforge.core.pricing;
 
 import com.yubi.bondforge.core.domain.Bond;
-import com.yubi.bondforge.core.domain.BondPricingResult;
-import com.yubi.bondforge.core.domain.CashFlowPresentValue;
 import com.yubi.bondforge.core.domain.CompoundingConvention;
 import com.yubi.bondforge.core.domain.MarketDataSnapshot;
 import com.yubi.bondforge.core.schedule.HolidayCalendar;
 import com.yubi.bondforge.core.schedule.ScheduleDirection;
 import com.yubi.bondforge.core.validation.BondValidationException;
+import com.yubi.bondforge.core.validation.TermSheetValidator;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -114,24 +113,21 @@ public final class YieldCalculator {
                 ? compoundingConvention
                 : CompoundingConvention.PERIODIC;
 
-        // Safe y = 0 probe validates inputs, resolves effective frequency, accrued interest, and maxTau
-        BondPricingResult probe = priceAt(
-                bond, settlementDate, BigDecimal.ZERO,
-                compoundingFrequency, convention, direction, calendar);
+        // Validate inputs and precompute invariant schedule, day-count fractions, and accrued interest once
+        MarketDataSnapshot probeSnapshot = new MarketDataSnapshot(
+                settlementDate, BigDecimal.ZERO, compoundingFrequency, convention);
+        TermSheetValidator.validateForPricing(bond, probeSnapshot);
+        Integer effectiveFreq = BondPricer.resolveEffectiveFrequency(bond, probeSnapshot, convention);
+        BondPricer.PreparedPricing prepared = BondPricer.prepare(bond, settlementDate, direction, calendar);
 
         BigDecimal targetDirty = isDirtyPrice
                 ? targetPrice
-                : targetPrice.add(probe.accruedInterest(), MC);
+                : targetPrice.add(prepared.accruedInterest(), MC);
         if (targetDirty.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BondValidationException("targetDirtyPrice must be strictly positive, got: " + targetDirty);
         }
 
-        Integer effectiveFreq = probe.effectiveCompoundingFrequency();
-        BigDecimal maxTau = probe.cashFlowPresentValues().isEmpty()
-                ? BigDecimal.ONE
-                : probe.cashFlowPresentValues()
-                        .get(probe.cashFlowPresentValues().size() - 1)
-                        .yearFractionFromSettle();
+        BigDecimal maxTau = prepared.maxTau();
 
         // Adaptive bracket establishment
         BigDecimal domainMin = switch (convention) {
@@ -151,8 +147,7 @@ public final class YieldCalculator {
                     : new BigDecimal("-0.1");
         }
 
-        BigDecimal fLow = priceAt(bond, settlementDate, low, compoundingFrequency, convention, direction, calendar)
-                .dirtyPrice().subtract(targetDirty, MC);
+        BigDecimal fLow = prepared.dirtyPrice(low, convention, effectiveFreq).subtract(targetDirty, MC);
         for (int step = 0; step < MAX_BRACKET_STEPS && fLow.signum() < 0; step++) {
             BigDecimal nextLow = domainMin != null
                     ? low.add(domainMin, MC).divide(TWO, MC)
@@ -164,12 +159,10 @@ public final class YieldCalculator {
                 break;
             }
             low = nextLow;
-            fLow = priceAt(bond, settlementDate, low, compoundingFrequency, convention, direction, calendar)
-                    .dirtyPrice().subtract(targetDirty, MC);
+            fLow = prepared.dirtyPrice(low, convention, effectiveFreq).subtract(targetDirty, MC);
         }
 
-        BigDecimal fHigh = priceAt(bond, settlementDate, high, compoundingFrequency, convention, direction, calendar)
-                .dirtyPrice().subtract(targetDirty, MC);
+        BigDecimal fHigh = prepared.dirtyPrice(high, convention, effectiveFreq).subtract(targetDirty, MC);
         for (int step = 0; step < MAX_BRACKET_STEPS && fHigh.signum() > 0; step++) {
             BigDecimal nextHigh = high.multiply(TWO, MC);
             if (nextHigh.compareTo(MAX_UPPER_YIELD) > 0
@@ -177,8 +170,7 @@ public final class YieldCalculator {
                 break;
             }
             high = nextHigh;
-            fHigh = priceAt(bond, settlementDate, high, compoundingFrequency, convention, direction, calendar)
-                    .dirtyPrice().subtract(targetDirty, MC);
+            fHigh = prepared.dirtyPrice(high, convention, effectiveFreq).subtract(targetDirty, MC);
         }
 
         if (fLow.signum() == 0) {
@@ -205,9 +197,8 @@ public final class YieldCalculator {
         int expectedSlopeSign = fHigh.subtract(fLow, MC).signum(); // -1 for decreasing P(y)
 
         for (int iter = 0; iter < MAX_ITERATIONS; iter++) {
-            BondPricingResult pricing = priceAt(
-                    bond, settlementDate, y, compoundingFrequency, convention, direction, calendar);
-            BigDecimal f = pricing.dirtyPrice().subtract(targetDirty, MC);
+            BondPricer.PriceAndWeightedSum eval = prepared.dirtyPriceAndWeightedSum(y, convention, effectiveFreq);
+            BigDecimal f = eval.dirtyPrice().subtract(targetDirty, MC);
 
             if (f.abs().compareTo(strictPriceTol) <= 0) {
                 return y;
@@ -221,7 +212,7 @@ public final class YieldCalculator {
                 fHigh = f;
             }
 
-            BigDecimal deriv = analyticalDerivative(pricing);
+            BigDecimal deriv = analyticalDerivative(eval.weightedSum(), y, convention, effectiveFreq);
             BigDecimal nextY = low.add(high, MC).divide(TWO, MC);
             boolean derivValid = deriv.abs().compareTo(DERIVATIVE_FLOOR) > 0
                     && deriv.signum() == expectedSlopeSign;
@@ -248,37 +239,18 @@ public final class YieldCalculator {
                         + " iterations for targetDirtyPrice=" + targetDirty);
     }
 
-    private static BondPricingResult priceAt(
-            Bond bond,
-            LocalDate settlementDate,
-            BigDecimal yield,
-            Integer compoundingFrequency,
+    private static BigDecimal analyticalDerivative(
+            BigDecimal weightedSum,
+            BigDecimal marketYield,
             CompoundingConvention convention,
-            ScheduleDirection direction,
-            HolidayCalendar calendar
+            Integer effectiveFreq
     ) {
-        return BondPricer.price(
-                bond,
-                new MarketDataSnapshot(settlementDate, yield, compoundingFrequency, convention),
-                direction,
-                calendar);
-    }
-
-    private static BigDecimal analyticalDerivative(BondPricingResult pricing) {
-        BigDecimal weightedSum = BigDecimal.ZERO;
-        for (CashFlowPresentValue pv : pricing.cashFlowPresentValues()) {
-            weightedSum = weightedSum.add(
-                    pv.yearFractionFromSettle().multiply(pv.presentValue(), MC), MC);
-        }
-        CompoundingConvention convention = pricing.compoundingConvention();
         if (convention == CompoundingConvention.CONTINUOUS) {
             return weightedSum.negate(MC);
         }
-        int freq = convention == CompoundingConvention.ANNUAL
-                ? 1
-                : pricing.effectiveCompoundingFrequency();
+        int freq = convention == CompoundingConvention.ANNUAL ? 1 : effectiveFreq;
         BigDecimal factor = BigDecimal.ONE.add(
-                pricing.marketYield().divide(BigDecimal.valueOf(freq), MC), MC);
+                marketYield.divide(BigDecimal.valueOf(freq), MC), MC);
         return weightedSum.divide(factor, MC).negate(MC);
     }
 
