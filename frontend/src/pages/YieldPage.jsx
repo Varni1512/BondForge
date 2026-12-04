@@ -1,17 +1,18 @@
-import { PageHeader } from '../components/layout/PageHeader';
-import { EmptyState } from '../components/common/EmptyState';
+import { calculateYield } from '../api/pricingApi';
+import { CalculatorWorkspace } from '../components/calculators/CalculatorWorkspace';
+import { YieldResult } from '../components/calculators/YieldResult';
 
 export function YieldPage() {
   return (
-    <div>
-      <PageHeader
-        title="Yield Analytics"
-        description="Solve annualized yield to maturity from a target clean or dirty price."
-      />
-      <EmptyState
-        title="Yield solver workspace"
-        description="Target price and compounding inputs will be implemented in Stage 2."
-      />
-    </div>
+    <CalculatorWorkspace
+      title="Yield Analytics"
+      description="Solve annualized yield to maturity from a target clean or dirty price."
+      mode="yield"
+      submitLabel="Calculate Yield"
+      emptyTitle="No yield result yet"
+      emptyDescription="Enter bond term sheet and target price details, then submit to solve YTM."
+      onCalculate={calculateYield}
+      renderResult={(result) => <YieldResult result={result} />}
+    />
   );
 }

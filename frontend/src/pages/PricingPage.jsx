@@ -1,17 +1,18 @@
-import { PageHeader } from '../components/layout/PageHeader';
-import { EmptyState } from '../components/common/EmptyState';
+import { priceBond } from '../api/pricingApi';
+import { CalculatorWorkspace } from '../components/calculators/CalculatorWorkspace';
+import { PricingResult } from '../components/calculators/PricingResult';
 
 export function PricingPage() {
   return (
-    <div>
-      <PageHeader
-        title="Bond Pricing Calculator"
-        description="Calculate dirty price, clean price, accrued interest, and discounted cash flows."
-      />
-      <EmptyState
-        title="Pricing calculator workspace"
-        description="Bond term sheet and market yield inputs will be implemented in Stage 2."
-      />
-    </div>
+    <CalculatorWorkspace
+      title="Bond Pricing Calculator"
+      description="Calculate dirty price, clean price, accrued interest, and discounted cash flows."
+      mode="price"
+      submitLabel="Calculate Price"
+      emptyTitle="No pricing result yet"
+      emptyDescription="Enter bond term sheet and market yield details, then submit to compute prices."
+      onCalculate={priceBond}
+      renderResult={(result) => <PricingResult result={result} />}
+    />
   );
 }
